@@ -396,6 +396,9 @@ const newSubjectRow = subject => ({ subject, class_score: "", exam_score: "", ma
      { subjects, meta, extra_fields, fee_total, fee_paid }
    Attendance stays keyed by date; a term's attendance is the
    dates that fall inside that term.
+   A term that has already ended is the archive: the same records,
+   read only, opened from the term switcher. Starting a record on
+   the current term never copies scores or fees out of an older one.
    If the database update hasn't been run yet, the app falls back
    to one built-in term that reads and writes the old columns, so
    nothing breaks in the meantime.
@@ -420,6 +423,44 @@ function termRange(term, terms) {
   return { start: term.starts_on || "0000-01-01", end };
 }
 const inRange = (d, r) => d >= r.start && d <= r.end;
+/* A finished term is the archive. The current term, a term that has not
+   ended, and the single built-in term stay editable. Passing `today`
+   keeps the rule checkable without reading the clock. */
+function isArchivedTerm(term, terms, today) {
+  if (!term || term.virtual || term.is_current) return false;
+  if (!(terms || []).some(t => t.is_current)) return false;
+  const day = today || todayISO();
+  const end = term.ends_on || termRange(term, terms).end;
+  return !!end && end < day;
+}
+/* The working term shows the whole class. The archive shows only pupils
+   who already have a saved record or attendance in that term, so pupils
+   added later don't appear as empty rows in last semester. */
+function studentInTerm(student, term, terms, today) {
+  if (!student) return false;
+  if (!isArchivedTerm(term, terms, today)) return true;
+  const recs = student.term_records || {};
+  if (Object.prototype.hasOwnProperty.call(recs, term.id)) return true;
+  const range = termRange(term, terms);
+  return Object.keys(student.attendance || {}).some(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && inRange(d, range));
+}
+/* A brand-new term record. Fees are left off on purpose: a new pupil, or
+   a name brought across from last semester, must not inherit what was paid. */
+function freshTermRec(rec) {
+  const src = rec || {};
+  return {
+    subjects: (src.subjects || []).map(r => ({
+      subject: r.subject || "",
+      class_score: r.class_score ?? "",
+      exam_score: r.exam_score ?? "",
+      marks: r.marks ?? "",
+      grade: r.grade ?? "",
+      remarks: r.remarks || ""
+    })),
+    meta: src.meta || {},
+    extra_fields: src.extra_fields || []
+  };
+}
 /* The months a term's records cover, e.g. "September to December 2026".
    A term with no end date (and no next term yet) runs to today ("so far"),
    or reads "Starts …" if it hasn't begun. Pass plain=true to drop "so far" (used on report cards). */
@@ -1212,23 +1253,34 @@ function TermsSheet({ terms, activeTerm, canManage, tableReady, students, folder
       form.id ? h("button", { className: "link danger", style: { marginTop: 18 }, onClick: del }, "Delete this term") : null);
   }
 
-  return h(Sheet, { title: "Terms", sub: "Pick the term you want to work in", onClose },
+  const isArchive = t => isArchivedTerm(t, terms);
+  const workingGroups = groups
+    .map(g => ({ year: g.year, terms: g.terms.filter(t => !isArchive(t)) }))
+    .filter(g => g.terms.length);
+  // Most recently finished term first: that is last semester.
+  const archivedTerms = sortTerms(real.filter(isArchive)).reverse();
+  const termRow = (t, archiveRow) => h("div", { key: t.id, className: "row flat tap", onClick: () => { onPick(t.id); onClose(); } },
+    h("div", { className: "row-main" },
+      h("div", { className: "row-title" }, archiveRow ? termName(t) : t.term_label),
+      h("div", { className: "row-sub", style: { whiteSpace: "normal" } }, termMonths(termRange(t, terms)) + (archiveRow ? " · Read only" : ""))),
+    h("div", { className: "row-end" },
+      t.is_current ? h("span", { className: "pill warn" }, "Current") : null,
+      activeTerm && activeTerm.id === t.id ? h("span", { className: "pill brand" }, "Viewing") : null,
+      canManage && !archiveRow ? h("button", { className: "link", onClick: e => { e.stopPropagation(); setErr(""); setForm({ ...t, ends_on: t.ends_on || "", make_current: !!t.is_current }); } }, "Edit") : null));
+
+  return h(Sheet, { title: "Terms", sub: "Current term for everyday work. The archive is read only.", onClose },
     !tableReady && canManage ? h("div", { className: "notice", style: { marginTop: 0, marginBottom: 14 } },
       h("div", { className: "grow" }, h("strong", null, "One-time database update needed. "), "Run the terms migration in Supabase to keep each term's records separate. Until then everything stays in one term.")) : null,
     real.length === 0 ? h("div", { className: "list" }, h("div", { className: "row static flat" },
       h("div", { className: "row-main" }, h("div", { className: "row-title" }, termName(activeTerm)), h("div", { className: "row-sub" }, termMonths(termRange(activeTerm, terms)) || "All records are in one term for now")),
       h("span", { className: "pill warn" }, "Current"))) : null,
-    groups.map(g => h(Frag, { key: g.year },
+    workingGroups.map(g => h(Frag, { key: g.year },
       h("div", { className: "sec" }, h("h2", null, g.year)),
-      h("div", { className: "list" }, g.terms.map(t =>
-        h("div", { key: t.id, className: "row flat tap", onClick: () => { onPick(t.id); onClose(); } },
-          h("div", { className: "row-main" },
-            h("div", { className: "row-title" }, t.term_label),
-            h("div", { className: "row-sub", style: { whiteSpace: "normal" } }, termMonths(termRange(t, terms)))),
-          h("div", { className: "row-end" },
-            t.is_current ? h("span", { className: "pill warn" }, "Current") : null,
-            activeTerm && activeTerm.id === t.id ? h("span", { className: "pill brand" }, "Viewing") : null,
-            canManage ? h("button", { className: "link", onClick: e => { e.stopPropagation(); setErr(""); setForm({ ...t, ends_on: t.ends_on || "", make_current: !!t.is_current }); } }, "Edit") : null)))))),
+      h("div", { className: "list" }, g.terms.map(t => termRow(t, false))))),
+    archivedTerms.length ? h(Frag, null,
+      h("div", { className: "sec" }, h("h2", null, "Archive", h("span", { className: "count" }, archivedTerms.length))),
+      h("p", { className: "hint", style: { margin: "-2px 4px 10px" } }, "Last semester and older terms. Scores, attendance and fees can be opened, not changed."),
+      h("div", { className: "list" }, archivedTerms.map(t => termRow(t, true)))) : null,
     canManage && tableReady ? h("button", { className: "btn btn-block", style: { marginTop: 18 }, onClick: startNew }, "+ New term") : null);
 }
 
@@ -1306,7 +1358,7 @@ function StudentModal({ student, classId, term, terms, submitted, onClose, onSav
     if (!name.trim()) return setErr("Enter the student's name.");
     setBusy(true); setErr("");
     try {
-      const payload = newStudentPayload(term, { name: name.trim(), class_id: classId, photo_url: photoUrl || null }, buildRec(latest.current));
+      const payload = newStudentPayload(term, { name: name.trim(), class_id: classId, photo_url: photoUrl || null }, freshTermRec(buildRec(latest.current)));
       const { data, error } = await sb.from("students").insert(payload).select().single();
       if (error) throw error;
       if (!reverted.current) { await setClassStatus(classId, term, "in_progress"); reverted.current = true; }
@@ -1363,7 +1415,7 @@ function StudentModal({ student, classId, term, terms, submitted, onClose, onSav
         photoUrl ? h("button", { className: "link danger", onClick: () => setPhotoUrl("") }, "Remove") : null)),
     h("label", { className: "field" }, h("span", { className: "label" }, "Full name"),
       h("input", { value: name, onChange: e => setName(e.target.value), placeholder: "For example Abanfo Godfred", autoFocus: !sid })),
-    !sid ? h("p", { className: "hint", style: { marginTop: -6 } }, "Only the name is needed now. Scores can be added any time.") : null,
+    !sid ? h("p", { className: "hint", style: { marginTop: -6 } }, "Only the name is needed now. Scores and fees for " + (term && term.year_label ? term.year_label : "this term") + " start blank — nothing is copied from the archive.") : null,
 
     h("div", { className: "sec", style: { margin: "20px 0 10px" } }, h("h2", null, "Scores"), h("span", { className: "muted", style: { fontSize: 13 } }, "Class + exam = total")),
     subjects.map((s, i) => h("div", { className: "subj", key: i },
@@ -1426,7 +1478,7 @@ function StudentSheet({ student, rec, ctx, role, canEdit, onEdit, onDelete, onCl
   const subj = (rec.subjects || []).filter(r => r.subject);
 
   return h(Sheet, {
-    title: student.name, sub: ctx.folder.class_name + ", " + termWithMonths(ctx.term, ctx.terms), onClose,
+    title: student.name, sub: ctx.folder.class_name + ", " + termWithMonths(ctx.term, ctx.terms) + (canEdit ? "" : " · Read only"), onClose,
     foot: [h("button", { key: "r", className: "btn", onClick: () => printReportCard(student, ctx) }, "Report card"),
       canEdit ? h("button", { key: "e", className: "btn btn-primary", onClick: () => { onClose(); onEdit(student); } }, "Enter scores") : null]
   },
@@ -1672,9 +1724,9 @@ function FeePaySheet({ student, rec, ctx, role, onClose, onSaved }) {
 }
 const hasFeeRec = rec => num(rec.fee_total) > 0 || num(rec.fee_paid) > 0;
 
-function FeesView({ rows, ctx, role, onReload, onOpenStudent }) {
+function FeesView({ rows, ctx, role, onReload, onOpenStudent, readOnly }) {
   const [paying, setPaying] = useState(null);
-  const canEdit = isHead(role);
+  const canEdit = isHead(role) && !readOnly;
   const totFee = rows.reduce((a, r) => a + num(r.rec.fee_total), 0);
   const totPaid = rows.reduce((a, r) => a + num(r.rec.fee_paid), 0);
   const owing = rows.filter(r => num(r.rec.fee_total) - num(r.rec.fee_paid) > 0).length;
@@ -1684,7 +1736,7 @@ function FeesView({ rows, ctx, role, onReload, onOpenStudent }) {
     h("div", { className: "figs two money" },
       h(Fig, { n: ghs(totPaid), l: "Collected this term" }),
       h(Fig, { n: ghs(Math.max(0, totFee - totPaid)), l: owing + (owing === 1 ? " student owes" : " students owe"), tone: totFee - totPaid > 0 ? "bad" : "" })),
-    h("div", { className: "tools" }, h("span", null, canEdit ? "Tap a student to log a payment" : "Recorded by the headmaster")),
+    h("div", { className: "tools" }, h("span", null, readOnly ? "Read only" : canEdit ? "Tap a student to log a payment" : "Recorded by the headmaster")),
     h("div", { className: "list" }, rows.map(({ s, rec }) => {
       const bal = num(rec.fee_total) - num(rec.fee_paid);
       const has = hasFeeRec(rec);
@@ -1700,8 +1752,8 @@ function FeesView({ rows, ctx, role, onReload, onOpenStudent }) {
 /* ============================================================
    Class: Students / Attendance / Fees for the chosen term
    ============================================================ */
-function ClassView({ role, folder, students, term, terms, school, showBack, onBack, onReload, onAddStudent, onEditStudent, onDeleteStudent, onEditClass, onDeleteClass }) {
-  const canEditStudents = role === "teacher" || isHead(role);
+function ClassView({ role, folder, students, term, terms, school, showBack, onBack, onReload, onAddStudent, onEditStudent, onDeleteStudent, onEditClass, onDeleteClass, archive }) {
+  const canEditStudents = (role === "teacher" || isHead(role)) && !archive;
   const canSeeFees = isHead(role);
   const [tab, setTab] = useState("students");
   const [sheetId, setSheetId] = useState(null);
@@ -1737,8 +1789,8 @@ function ClassView({ role, folder, students, term, terms, school, showBack, onBa
     })),
 
     tab === "students" ? (students.length === 0
-      ? h("div", { className: "empty", style: { marginTop: 16 } }, h("h3", null, "No students in this class yet"),
-        h("p", null, canEditStudents ? "Add the class list first. Scores can come later." : "The teacher hasn't added students yet."),
+      ? h("div", { className: "empty", style: { marginTop: 16 } }, h("h3", null, archive ? "No archived records for this class" : "No students in this class yet"),
+        h("p", null, archive ? "Pupils added in a later term are not listed here." : canEditStudents ? "Add the class list first. Scores can come later." : "The teacher hasn't added students yet."),
         canEditStudents ? h("button", { className: "btn btn-primary", onClick: onAddStudent }, "Add students") : null)
       : h(Frag, null,
         h("div", { className: "tools" }, h("span", { className: "tnum" }, scoredCount + " of " + students.length + " have scores, " + (termMonths(ctx.range) || "this term"))),
@@ -1757,18 +1809,18 @@ function ClassView({ role, folder, students, term, terms, school, showBack, onBa
         shown.length === 0 ? h("p", { className: "hint", style: { margin: "12px 4px" } }, "No student matches that name.") : null)) : null,
 
     tab === "attendance" ? h(AttendanceView, { students, ctx, readOnly: !canEditStudents, role, onReload, onOpenStudent: s => setSheetId(s.id) }) : null,
-    tab === "fees" && canSeeFees ? h(FeesView, { rows, ctx, role, onReload, onOpenStudent: s => setSheetId(s.id) }) : null,
+    tab === "fees" && canSeeFees ? h(FeesView, { rows, ctx, role, readOnly: !!archive, onReload, onOpenStudent: s => setSheetId(s.id) }) : null,
 
     sheetRow ? h(StudentSheet, { student: sheetRow.s, rec: sheetRow.rec, ctx, role, canEdit: canEditStudents, onEdit: onEditStudent, onDelete: onDeleteStudent, onClose: () => setSheetId(null) }) : null,
     actions ? h(ActionSheet, {
       title: folder.class_name, sub: termWithMonths(term, terms), onClose: () => setActions(false),
       items: [
         students.length ? { label: "Print all report cards", sub: "One page per student, ready to print", onClick: () => printAllReportCards(students, ctx) } : null,
-        canEditStudents && students.length ? (submitted
+        !archive && canEditStudents && students.length ? (submitted
           ? { label: "Reopen for editing", sub: "Marks the class as in progress again", onClick: () => setStatus("in_progress") }
           : { label: "Mark this term submitted", sub: "Tells the headmaster the scores are final", onClick: () => setStatus("submitted") }) : null,
-        canEditStudents ? { label: "Edit class details", onClick: () => onEditClass(folder) } : null,
-        isHead(role) ? { label: "Delete class", danger: true, onClick: () => onDeleteClass(folder) } : null
+        !archive && canEditStudents ? { label: "Edit class details", onClick: () => onEditClass(folder) } : null,
+        !archive && isHead(role) ? { label: "Delete class", danger: true, onClick: () => onDeleteClass(folder) } : null
       ]
     }) : null);
 }
@@ -1776,7 +1828,7 @@ function ClassView({ role, folder, students, term, terms, school, showBack, onBa
 /* ============================================================
    Home: today's picture, then one flat list of classes
    ============================================================ */
-function Home({ role, userName, folders, students, counts, term, terms, branch, setBranch, allAccounts, edits, onClearEdits, onOpen, onNewClass, onSchoolSettings, schoolConfigured, onManageStaff }) {
+function Home({ role, userName, folders, students, counts, term, terms, branch, setBranch, allAccounts, edits, onClearEdits, onOpen, onNewClass, onSchoolSettings, schoolConfigured, onManageStaff, archive }) {
   const [showEdits, setShowEdits] = useState(false);
   const isOwner = role === "owner";
   const hour = new Date().getHours();
@@ -1814,7 +1866,7 @@ function Home({ role, userName, folders, students, counts, term, terms, branch, 
       .concat([{ label: "No location", items: folders.filter(f => !BRANCHES.some(b => b.id === f.branch)) }])
       .filter(g => g.items.length)
     : [{ label: null, items: folders }];
-  const canCreate = isHead(role);
+  const canCreate = isHead(role) && !archive;
 
   return h("div", null,
     h("div", { className: "greet" }, greeting + (userName ? ", " + userName : "")),
@@ -1941,10 +1993,12 @@ function App() {
   const singleClass = role === "teacher" && !isMaster && folders.length === 1;
   useEffect(() => { if (singleClass && !openId) setOpenId(folders[0].id); }, [singleClass, folders, openId]);
 
+  const archive = isArchivedTerm(term, terms);
+  const roster = students.filter(s => studentInTerm(s, term, terms));
   const counts = {};
-  students.forEach(s => { counts[s.class_id] = (counts[s.class_id] || 0) + 1; });
+  roster.forEach(s => { counts[s.class_id] = (counts[s.class_id] || 0) + 1; });
   const openFolder = openId ? folders.find(f => f.id === openId) : null;
-  const classStudents = openFolder ? students.filter(s => s.class_id === openFolder.id) : [];
+  const classStudents = openFolder ? roster.filter(s => s.class_id === openFolder.id) : [];
   const school = resolveSchool(settings);
   const canEditStudents = role === "teacher" || isHead(role);
 
@@ -1973,13 +2027,12 @@ function App() {
   });
 
   const firstName = account && account.first_name ? account.first_name : "";
-  const pastTerm = !term.virtual && !term.is_current && terms.some(t => t.is_current);
-  const plus = openFolder ? (canEditStudents ? () => setStudentModal("new") : null) : (isHead(role) ? () => setClassModal("new") : null);
+  const plus = archive ? null : openFolder ? (canEditStudents ? () => setStudentModal("new") : null) : (isHead(role) ? () => setClassModal("new") : null);
 
   return h("div", null,
     h("header", { className: "topbar" }, h("div", { className: "wrap" },
       h("div", { className: "brand" }, h(Logo), h("span", { className: "brand-name" }, school.name.replace(/\b\w+/g, w => w[0] + w.slice(1).toLowerCase()))),
-      h("button", { className: "term-chip" + (pastTerm ? " past" : ""), onClick: () => setTermSheet(true), "aria-label": "Change term, now " + termName(term) },
+      h("button", { className: "term-chip" + (archive ? " past" : ""), onClick: () => setTermSheet(true), "aria-label": (archive ? "Archive, " : "Change term, now ") + termName(term) },
         h("span", { className: "dot" }), shortTerm(term), Icon.down()),
       h("button", { className: "avatar-btn", onClick: () => setMenu(true), "aria-label": "Account menu" }, firstName ? firstName[0].toUpperCase() : isMaster ? "M" : "D"))),
 
@@ -1987,20 +2040,20 @@ function App() {
       booted && !launchSeen ? h("div", { className: "notice ok", role: "status", style: { marginTop: 4, marginBottom: 4 } },
         h("div", { className: "grow" }, h("strong", null, "Last year's term records have been saved. "), "You can now use the app every day to mark attendance and enter scores."),
         h("button", { className: "btn btn-sm", onClick: dismissLaunch }, "Got it")) : null,
-      pastTerm ? h("div", { className: "notice info", style: { marginTop: 4, marginBottom: 4 } },
-        h("div", { className: "grow" }, "You're looking at ", h("strong", null, termName(term)), ", records from ", termMonths(termRange(term, terms), true), "."),
+      archive ? h("div", { className: "notice info", role: "status", style: { marginTop: 4, marginBottom: 4 } },
+        h("div", { className: "grow" }, h("strong", null, "Archive. "), termName(term), " is read only, so last semester's scores, attendance and fees stay as they were."),
         h("button", { className: "btn btn-sm", onClick: goCurrent }, "Current term")) : null,
       !booted ? h("div", { className: "loading" }, "Loading…")
         : openFolder ? h(ClassView, {
-          role, folder: openFolder, students: classStudents, term, terms, school,
+          role, folder: openFolder, students: classStudents, term, terms, school, archive,
           showBack: !singleClass, onBack: () => setOpenId(null), onReload: load,
-          onAddStudent: () => setStudentModal("new"), onEditStudent: s => setStudentModal(s), onDeleteStudent: removeStudent,
+          onAddStudent: () => setStudentModal("new"), onEditStudent: archive ? null : s => setStudentModal(s), onDeleteStudent: removeStudent,
           onEditClass: f => setClassModal(f), onDeleteClass: removeClass
         })
         : h(Home, {
-          role, userName: firstName, folders, students, counts, term, terms,
+          role, userName: firstName, folders, students: roster, counts, term, terms,
           branch, setBranch: b => { setOpenId(null); setBranch(b); }, allAccounts, edits, onClearEdits: clearEdits,
-          onOpen: f => { setOpenId(f.id); window.scrollTo({ top: 0 }); }, onNewClass: () => setClassModal("new"),
+          onOpen: f => { setOpenId(f.id); window.scrollTo({ top: 0 }); }, onNewClass: () => setClassModal("new"), archive,
           onSchoolSettings: () => setSchoolModal(true), schoolConfigured: !!(settings && settings.name), onManageStaff: () => setStaffModal(true)
         })),
 
@@ -2009,13 +2062,13 @@ function App() {
       plus ? h("button", { className: "nav-add", onClick: plus, "aria-label": openFolder ? "Add student" : "New class" }, Icon.plus(26)) : h("span", { className: "nav-spacer" }),
       h("button", { className: "nav-item" + (menu ? " on" : ""), onClick: () => setMenu(true) }, Icon.menu(), h("span", null, "Menu")))),
 
-    classModal ? h(ClassModal, {
+    classModal && !archive ? h(ClassModal, {
       folder: classModal === "new" ? null : classModal, role,
       accountBranch: (account && account.branch) || branch || null,
       lockedBranch: role === "owner" && branch ? branch : null,
       onClose: () => setClassModal(null), onSaved: () => { setClassModal(null); load(); }
     }) : null,
-    studentModal && openFolder ? h(StudentModal, {
+    studentModal && openFolder && !archive ? h(StudentModal, {
       key: (studentModal === "new" ? "new" : studentModal.id) + term.id,
       student: studentModal === "new" ? null : studentModal, classId: openFolder.id, term, terms,
       submitted: classStatus(openFolder, term) === "submitted",
