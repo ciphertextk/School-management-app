@@ -461,6 +461,95 @@ function freshTermRec(rec) {
     extra_fields: src.extra_fields || []
   };
 }
+/* "Nursery 1", "NURSERY 1" and "Nursery  1" are the same class.
+   "Nursery 1-A" is a different stream and stays separate. */
+function normClassName(name) {
+  return (name || "").trim().toLowerCase().replace(/[-_]+/g, " ").replace(/\s+/g, " ");
+}
+function sameClassIdentity(a, b) {
+  return !!a && !!b && normClassName(a.class_name) === normClassName(b.class_name) && (a.branch || "") === (b.branch || "");
+}
+/* A zero fee or an empty key is not work for this term. A subject line,
+   a score, a remark, a real fee, or a day of attendance is. */
+function termRecordContent(rec) {
+  if (!rec || typeof rec !== "object") return false;
+  if (num(rec.fee_total) > 0 || num(rec.fee_paid) > 0) return true;
+  const meta = rec.meta || {};
+  if (Object.keys(meta).some(k => String(meta[k] || "").trim())) return true;
+  return (rec.subjects || []).some(r => {
+    if (!r) return false;
+    if (String(r.subject || "").trim()) return true;
+    if (String(r.remarks || "").trim()) return true;
+    return hasScore(r) || (r.marks !== "" && r.marks != null);
+  });
+}
+function pupilHasTermContent(student, term, terms) {
+  if (!student || !term || term.virtual) return false;
+  if (termRecordContent((student.term_records || {})[term.id])) return true;
+  const range = termRange(term, terms);
+  return Object.keys(student.attendance || {}).some(d => /^\d{4}-\d{2}-\d{2}$/.test(d) && inRange(d, range));
+}
+function classCreatedInTerm(klass, term, terms) {
+  const created = String((klass && klass.created_at) || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(created) || !term || term.virtual) return false;
+  return inRange(created, termRange(term, terms));
+}
+function pupilCount(students, classId) {
+  return (students || []).reduce((n, s) => n + (s.class_id === classId ? 1 : 0), 0);
+}
+/* When two rows share a name at one school, the one with the pupils is the class.
+   The empty copy stays in the database and is not shown. */
+function canonicalClass(classes, students, name, branch) {
+  const n = normClassName(name);
+  const b = branch || "";
+  const matches = (classes || []).filter(c => normClassName(c.class_name) === n && (c.branch || "") === b);
+  if (!matches.length) return null;
+  return matches.slice().sort((a, c) => pupilCount(students, c.id) - pupilCount(students, a.id) || String(a.created_at || "").localeCompare(String(c.created_at || "")))[0];
+}
+function classCreateDecision(classes, students, name, branch) {
+  const existing = canonicalClass(classes, students, name, branch);
+  if (existing) return { insert: false, classId: existing.id, className: existing.class_name };
+  return { insert: true, classId: null, className: null };
+}
+/* Adding a pupil never inserts a class. The classes array is returned unchanged. */
+function addPupilToClass(classes, students, classId, identity, term) {
+  const klass = (classes || []).find(c => c.id === classId);
+  if (!klass) return { classes: classes || [], students: students || [], createdClass: false, error: "missing class" };
+  const student = newStudentPayload(term, {
+    name: identity && identity.name, class_id: klass.id, photo_url: (identity && identity.photo_url) || null
+  }, freshTermRec((identity && identity.rec) || { subjects: [], meta: {}, extra_fields: [] }));
+  return { classes, students: (students || []).concat([student]), createdClass: false };
+}
+function groupedClassIds(classes, klass) {
+  return (classes || []).filter(c => sameClassIdentity(c, klass)).map(c => c.id);
+}
+/* Current term: classes with work this term, plus a class opened this term.
+   An empty second copy of a class that already has pupils is left out.
+   Archive: classes that already have last term's pupils. One name, one row. */
+function classesForTerm(classes, students, term, terms, today) {
+  const list = classes || [];
+  const pupils = students || [];
+  const dedupe = rows => {
+    const groups = [];
+    rows.forEach(c => {
+      const g = groups.find(x => sameClassIdentity(x[0], c));
+      if (g) g.push(c); else groups.push([c]);
+    });
+    return groups.map(g => g.slice().sort((a, b) => pupilCount(pupils, b.id) - pupilCount(pupils, a.id) || String(a.created_at || "").localeCompare(String(b.created_at || "")))[0]);
+  };
+  if (!term || term.virtual) return dedupe(list);
+  if (isArchivedTerm(term, terms, today)) {
+    return dedupe(list.filter(c => pupils.some(s => s.class_id === c.id && (pupilHasTermContent(s, term, terms) || studentInTerm(s, term, terms, today)))));
+  }
+  return dedupe(list.filter(c => {
+    const kids = pupils.filter(s => s.class_id === c.id);
+    if (kids.some(s => pupilHasTermContent(s, term, terms))) return true;
+    if (!classCreatedInTerm(c, term, terms)) return false;
+    if (kids.length) return true;
+    const olderWithPupils = list.some(o => o.id !== c.id && sameClassIdentity(o, c) && String(o.created_at || "") < String(c.created_at || "") && pupilCount(pupils, o.id) > 0);
+    return !olderWithPupils;
+  }));
+}
 /* The months a term's records cover, e.g. "September to December 2026".
    A term with no end date (and no next term yet) runs to today ("so far"),
    or reads "Starts …" if it hasn't begun. Pass plain=true to drop "so far" (used on report cards). */
@@ -979,7 +1068,7 @@ function Login({ onLogin }) {
 /* ============================================================
    Class (add / edit)
    ============================================================ */
-function ClassModal({ folder, role, accountBranch, lockedBranch, onClose, onSaved }) {
+function ClassModal({ folder, role, accountBranch, lockedBranch, classes, students, term, terms, onOpenExisting, onClose, onSaved }) {
   const editing = !!folder;
   const isOwner = role === "owner";
   const canAssign = isHead(role);
@@ -994,6 +1083,7 @@ function ClassModal({ folder, role, accountBranch, lockedBranch, onClose, onSave
   const [second, setSecond] = useState(!!(folder && folder.teacher_name_2));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
+  const [clashId, setClashId] = useState(null);
   const set = k => e => setF(p => ({ ...p, [k]: e.target.value }));
   const field = (k, lbl, ph, extra) => h("label", { className: "field" }, h("span", { className: "label" }, lbl), h("input", { value: f[k], onChange: set(k), placeholder: ph, ...extra }));
 
@@ -1014,6 +1104,17 @@ function ClassModal({ folder, role, accountBranch, lockedBranch, onClose, onSave
         if (error) throw error;
         if (folder.class_name !== payload.class_name) await logEdit("class", "rename", `"${folder.class_name}" → "${payload.class_name}"`);
       } else {
+        const branchForMatch = payload.branch || accountBranch || "";
+        const decision = classCreateDecision(classes || [], students || [], payload.class_name, branchForMatch);
+        if (!decision.insert) {
+          const shown = classesForTerm(classes || [], students || [], term, terms).some(c => c.id === decision.classId);
+          setClashId(shown ? decision.classId : null);
+          setErr(shown
+            ? decision.className + " is already on this term's list. Open it to add pupils. A second class is not created."
+            : decision.className + " is already in the archive. Use the term chip to open last term. A second class is not created.");
+          setSaving(false);
+          return;
+        }
         payload.status = "in_progress";
         if (payload.teacher_name == null) payload.teacher_name = "";
         if (!payload.branch && accountBranch) payload.branch = accountBranch;
@@ -1029,7 +1130,9 @@ function ClassModal({ folder, role, accountBranch, lockedBranch, onClose, onSave
     foot: [h("button", { key: "c", className: "btn", onClick: onClose }, "Cancel"),
       h("button", { key: "s", className: "btn btn-primary", onClick: save, disabled: saving }, saving ? "Saving…" : editing ? "Save" : "Create class")]
   },
-    field("class_name", "Class name", "For example Basic 4", { autoFocus: !editing }),
+    field("class_name", "Class name", "For example Basic 4", { autoFocus: !editing, onChange: e => { set("class_name")(e); setClashId(null); } }),
+    !editing ? h("p", { className: "hint", style: { marginTop: -6 } }, "A class is created once. Next term, open the same class and add pupils there.") : null,
+    clashId ? h("button", { className: "btn btn-block", style: { marginBottom: 12 }, onClick: () => onOpenExisting && onOpenExisting(clashId) }, "Open the existing class") : null,
     isOwner ? (lockedBranch && !editing
       ? h("label", { className: "field" }, h("span", { className: "label" }, "School"), h("input", { value: branchLabel(lockedBranch), readOnly: true }))
       : h("label", { className: "field" }, h("span", { className: "label" }, "School"),
@@ -1989,16 +2092,25 @@ function App() {
     return () => { clearTimeout(t); clearInterval(poll); if (ch) { try { sb.removeChannel(ch); } catch (e) {} } };
   }, [role, load]);
 
-  // A teacher with exactly one class goes straight into it.
-  const singleClass = role === "teacher" && !isMaster && folders.length === 1;
-  useEffect(() => { if (singleClass && !openId) setOpenId(folders[0].id); }, [singleClass, folders, openId]);
-
   const archive = isArchivedTerm(term, terms);
-  const roster = students.filter(s => studentInTerm(s, term, terms));
+  // One row per class for this term. Old-term classes stay on the archive.
+  // A second row with the same name is not shown; its pupils, if any, stay
+  // on the class that already has them. Nothing is written.
+  const visibleFolders = classesForTerm(folders, students, term, terms);
+  const inVisibleClass = s => visibleFolders.some(f => groupedClassIds(folders, f).indexOf(s.class_id) >= 0);
+  const roster = students.filter(s => inVisibleClass(s) && studentInTerm(s, term, terms));
   const counts = {};
-  roster.forEach(s => { counts[s.class_id] = (counts[s.class_id] || 0) + 1; });
-  const openFolder = openId ? folders.find(f => f.id === openId) : null;
-  const classStudents = openFolder ? roster.filter(s => s.class_id === openFolder.id) : [];
+  visibleFolders.forEach(f => { counts[f.id] = 0; });
+  roster.forEach(s => {
+    const owner = visibleFolders.find(f => groupedClassIds(folders, f).indexOf(s.class_id) >= 0);
+    if (owner) counts[owner.id] = (counts[owner.id] || 0) + 1;
+  });
+  const openFolder = openId ? visibleFolders.find(f => f.id === openId) : null;
+  const classStudents = openFolder ? roster.filter(s => groupedClassIds(folders, openFolder).indexOf(s.class_id) >= 0) : [];
+
+  // A teacher with exactly one class this term goes straight into it.
+  const singleClass = role === "teacher" && !isMaster && visibleFolders.length === 1;
+  useEffect(() => { if (singleClass && !openId) setOpenId(visibleFolders[0].id); }, [singleClass, visibleFolders, openId]);
   const school = resolveSchool(settings);
   const canEditStudents = role === "teacher" || isHead(role);
 
@@ -2051,7 +2163,7 @@ function App() {
           onEditClass: f => setClassModal(f), onDeleteClass: removeClass
         })
         : h(Home, {
-          role, userName: firstName, folders, students: roster, counts, term, terms,
+          role, userName: firstName, folders: visibleFolders, students: roster, counts, term, terms,
           branch, setBranch: b => { setOpenId(null); setBranch(b); }, allAccounts, edits, onClearEdits: clearEdits,
           onOpen: f => { setOpenId(f.id); window.scrollTo({ top: 0 }); }, onNewClass: () => setClassModal("new"), archive,
           onSchoolSettings: () => setSchoolModal(true), schoolConfigured: !!(settings && settings.name), onManageStaff: () => setStaffModal(true)
@@ -2066,6 +2178,8 @@ function App() {
       folder: classModal === "new" ? null : classModal, role,
       accountBranch: (account && account.branch) || branch || null,
       lockedBranch: role === "owner" && branch ? branch : null,
+      classes: folders, students, term, terms,
+      onOpenExisting: id => { setClassModal(null); setOpenId(id); window.scrollTo({ top: 0 }); },
       onClose: () => setClassModal(null), onSaved: () => { setClassModal(null); load(); }
     }) : null,
     studentModal && openFolder && !archive ? h(StudentModal, {

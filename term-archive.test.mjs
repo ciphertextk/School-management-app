@@ -30,9 +30,9 @@ function extractStatement(name) {
   throw new Error("unclosed " + name);
 }
 
-const names = ["sortTerms", "isoDay", "addDays", "termRange", "inRange", "isArchivedTerm", "studentInTerm", "newStudentPayload", "freshTermRec"];
+const names = ["num", "hasScore", "sortTerms", "isoDay", "addDays", "termRange", "inRange", "isArchivedTerm", "studentInTerm", "newStudentPayload", "freshTermRec", "normClassName", "sameClassIdentity", "termRecordContent", "pupilHasTermContent", "classCreatedInTerm", "pupilCount", "canonicalClass", "classCreateDecision", "addPupilToClass", "groupedClassIds", "classesForTerm"];
 const src = names.map(extractStatement).join("\n");
-const api = new Function(src + "\nreturn { sortTerms, isoDay, addDays, termRange, inRange, isArchivedTerm, studentInTerm, newStudentPayload, freshTermRec };")();
+const api = new Function(src + "\nreturn { sortTerms, isoDay, addDays, termRange, inRange, isArchivedTerm, studentInTerm, newStudentPayload, freshTermRec, normClassName, canonicalClass, classCreateDecision, addPupilToClass, classesForTerm, groupedClassIds };")();
 
 const TODAY = "2026-12-02";
 const LAST = { id: "term-2025-3", year_label: "2025/2026", term_label: "Term 3", starts_on: "2026-04-27", ends_on: "2026-09-04", is_current: false };
@@ -105,4 +105,49 @@ test("a new 2026/2027 record keeps the name and class and drops grades, fees and
   assert.equal(payload.term_records[LAST.id], undefined);
   assert.equal(prior.term_records[LAST.id].fee_paid, 200);
   assert.equal(prior.term_records[LAST.id].subjects[0].marks, "80");
+});
+
+const schoolClasses = [
+  { id: "n1-old", class_name: "Nursery 1", branch: "techiman", created_at: "2026-06-27T00:19:48", status: "submitted" },
+  { id: "n1-new", class_name: "NURSERY 1", branch: "techiman", created_at: "2026-12-03T21:34:08", status: "in_progress" },
+  { id: "p3-old", class_name: "Primary 3", branch: "kintampo", created_at: "2026-07-02T01:35:34", status: "submitted" },
+  { id: "b3-new", class_name: "BASIC 3", branch: "kintampo", created_at: "2026-12-01T11:58:27", status: "in_progress" }
+];
+const schoolPupils = [
+  { id: "p-n1", class_id: "n1-old", name: "Ama Sample", attendance: { "2026-09-10": "present" }, term_records: { [LAST.id]: { subjects: [{ subject: "English Language", class_score: "20", exam_score: "30", marks: "50" }], fee_total: 100, fee_paid: 50 }, [CURRENT.id]: { fee_total: 0, fee_paid: 0 } } },
+  { id: "p-p3", class_id: "p3-old", name: "Kojo Sample", attendance: { "2026-07-06": "present" }, term_records: { [LAST.id]: { subjects: [{ subject: "Mathematics", class_score: "40", exam_score: "40", marks: "80" }] } } },
+  { id: "p-b3", class_id: "b3-new", name: "Esi Sample", attendance: {}, term_records: { [CURRENT.id]: { subjects: [{ subject: "English Language", class_score: "10", exam_score: "20", marks: "30" }] } } }
+];
+const namesOf = rows => rows.map(c => c.class_name).sort();
+
+test("current class list has no duplicates when old-term data exists", () => {
+  const current = api.classesForTerm(schoolClasses, schoolPupils, CURRENT, TERMS, TODAY);
+  const archive = api.classesForTerm(schoolClasses, schoolPupils, LAST, TERMS, TODAY);
+  assert.deepEqual(namesOf(current), ["BASIC 3", "Nursery 1"]);
+  assert.equal(current.filter(c => api.normClassName(c.class_name) === "nursery 1").length, 1);
+  assert.equal(current.find(c => api.normClassName(c.class_name) === "nursery 1").id, "n1-old");
+  assert.equal(current.some(c => c.id === "p3-old"), false);
+  assert.deepEqual(namesOf(archive), ["Nursery 1", "Primary 3"]);
+  assert.equal(archive.some(c => c.id === "b3-new" || c.id === "n1-new"), false);
+});
+
+test("adding a new-term pupil does not create a class", () => {
+  const before = schoolClasses.length;
+  const decision = api.classCreateDecision(schoolClasses, schoolPupils, "NURSERY 1", "techiman");
+  assert.equal(decision.insert, false);
+  assert.equal(decision.classId, "n1-old");
+  const added = api.addPupilToClass(schoolClasses, schoolPupils, "b3-new", {
+    name: "Efua Sample",
+    rec: { subjects: [{ subject: "English Language", class_score: "", exam_score: "", marks: "", grade: "", remarks: "" }], meta: {}, extra_fields: [] }
+  }, CURRENT);
+  assert.equal(added.createdClass, false);
+  assert.equal(added.classes.length, before);
+  assert.equal(added.classes, schoolClasses);
+  assert.equal(added.students.length, schoolPupils.length + 1);
+  assert.equal(added.students[added.students.length - 1].class_id, "b3-new");
+  assert.equal(added.students[added.students.length - 1].fee_total, undefined);
+  assert.equal(added.students[added.students.length - 1].term_records[CURRENT.id].subjects[0].marks, "");
+  assert.equal(added.students[added.students.length - 1].term_records[LAST.id], undefined);
+  const fresh = api.classCreateDecision(schoolClasses, schoolPupils, "Primary 4", "techiman");
+  assert.equal(fresh.insert, true);
 });
