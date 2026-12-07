@@ -30,7 +30,7 @@ function extractStatement(name) {
   throw new Error("unclosed " + name);
 }
 
-const names = ["num", "hasScore", "sortTerms", "isoDay", "addDays", "termRange", "inRange", "isArchivedTerm", "studentInTerm", "newStudentPayload", "freshTermRec", "normClassName", "sameClassIdentity", "termRecordContent", "pupilHasTermContent", "classCreatedInTerm", "pupilCount", "canonicalClass", "classCreateDecision", "addPupilToClass", "groupedClassIds", "classesForTerm"];
+const names = ["num", "hasScore", "DEFAULT_SUBJECTS", "AUTO_REMARKS", "sortTerms", "isoDay", "addDays", "termRange", "inRange", "isArchivedTerm", "studentInTerm", "newStudentPayload", "freshTermRec", "normClassName", "classLevelKey", "namesAliasedOnly", "cohortOverlap", "distinctCohorts", "pupilNameSet", "subjectIsWork", "sameClassIdentity", "termRecordContent", "pupilHasTermContent", "classCreatedInTerm", "pupilCount", "canonicalClass", "classCreateDecision", "addPupilToClass", "groupedClassIds", "classesForTerm"];
 const src = names.map(extractStatement).join("\n");
 const api = new Function(src + "\nreturn { sortTerms, isoDay, addDays, termRange, inRange, isArchivedTerm, studentInTerm, newStudentPayload, freshTermRec, normClassName, canonicalClass, classCreateDecision, addPupilToClass, classesForTerm, groupedClassIds };")();
 
