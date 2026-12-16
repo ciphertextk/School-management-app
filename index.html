@@ -843,13 +843,37 @@ function reportShellHTML(title, cards, printLabel) {
     .ic-line strong{color:#8a5a00}
     .sign{margin-top:40px;display:flex;justify-content:space-between;gap:48px}
     .sign div{border-top:1px solid #1f4ea3;padding-top:5px;flex:1;text-align:center;font-size:11px;font-weight:bold;color:#14345c}
-    @page{margin:12mm}
+    /* A4 and Letter both use this margin. Letter is the shorter page, so the
+       print rules below are sized to fit that sheet with the signatures on it. */
+    @page{size:auto;margin:6mm 7mm}
     @media print{
-      body{padding:0;background:#fff}
+      html,body{margin:0;padding:0;background:#fff}
       .bar{display:none}
-      .card{max-width:none;break-after:page;page-break-after:always}
+      .card{max-width:none;margin:0;border-width:1.5px;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}
       .card + .card{margin-top:0}
       .card:last-child{break-after:auto;page-break-after:auto}
+      .auth{padding:2px 6px;font-size:11pt;letter-spacing:.2px}
+      .head{min-height:0;padding:4px 64px 2px}
+      .head h1{font-size:13pt}
+      .head .l1{font-size:9pt;margin-top:1px}
+      .head .l2{font-size:9pt}
+      .head .exam{margin-top:2px;font-size:9.5pt}
+      .head .termline{font-size:9pt;margin-top:0}
+      .crest{width:48px;height:48px;left:6px;top:4px}
+      .photo{width:46px;height:56px;right:6px;top:4px}
+      .title{padding:2px 6px;font-size:10pt;letter-spacing:.3px}
+      .info td{padding:1px 5px;font-size:9.5pt}
+      .marks th{padding:2px 3px;font-size:9pt}
+      .marks td{padding:1px 3px;font-size:9.5pt}
+      .marks tr.total td{font-size:10pt;border-top-width:1.5px}
+      .meta td{padding:1px 5px;font-size:9.5pt}
+      .key{padding:2px 8px;font-size:9pt;gap:1px 8px}
+      .foot{padding:4px 8px 6px;font-size:9.5pt}
+      .info-cols{gap:14px;margin-bottom:0}
+      .ic-title{font-size:9.5pt;padding-bottom:1px;margin-bottom:1px}
+      .ic-line{margin:0;line-height:1.25}
+      .sign{margin-top:12px;gap:20px;break-inside:avoid;page-break-inside:avoid}
+      .sign div{font-size:9pt;padding-top:2px}
     }
   </style></head><body>
   <div class="bar">
