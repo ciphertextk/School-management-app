@@ -75,8 +75,12 @@ test("NURSERY 1 is refused when Nursery 1 exists, and Basic stays distinct from 
   assert.notEqual(api.classLevelKey("BASIC 4 -26/27"), api.classLevelKey("Primary 4- 26/27"));
   assert.equal(api.classLevelKey("Kindergarten 1"), api.classLevelKey("KG 1"));
   const basic = api.classCreateDecision(classes, pupils, "BASIC 3", "kintampo");
-  assert.equal(basic.insert, true);
-  assert.equal(basic.classId, null);
+  assert.equal(basic.insert, false);
+  assert.equal(basic.classId, "b3");
+  const primary = api.classCreateDecision(classes, pupils, "Primary 3", "kintampo");
+  assert.equal(primary.insert, false);
+  assert.equal(primary.classId, "p3");
+  assert.notEqual(basic.classId, primary.classId);
   const fresh = api.classCreateDecision(classes, pupils, "Primary 5", "techiman");
   assert.equal(fresh.insert, true);
 });
@@ -103,6 +107,8 @@ test("a teacher pinned to an empty copy lands on the pupil-rich class after the 
   assert.equal(nurseryMove.pupilsMoved, 0);
   assert.equal(plan.flagged.some(f => f.keepId === "p3y" || f.leaveId === "p3y" || f.keepId === "b3y" || f.leaveId === "b3y"), false);
   assert.equal(plan.merges.some(m => m.dropId === "p3y" || m.dropId === "b3y" || m.keepId === "p3y" || m.keepId === "b3y"), false);
+  assert.equal(plan.merges.some(m => m.dropId === "p3" || m.dropId === "b3" || m.keepId === "p3" || m.keepId === "b3"), false);
+  assert.equal(plan.flagged.length, 0);
   const applied = api.applyClassMergePlan(classes, pupils, accounts, plan);
   assert.equal(applied.students.length, pupils.length);
   assert.equal(applied.accounts.find(a => a.id === "acct").class_id, "n1-old");
