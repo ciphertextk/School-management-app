@@ -67,13 +67,16 @@ test("a head assigns a teacher to Nursery 1 and the teacher sees one class with 
   assert.ok(inClass.some(p => p.name === "Ama Sample"));
 });
 
-test("NURSERY 1 and BASIC 3 are refused when Nursery 1 and Primary 3 exist", () => {
+test("NURSERY 1 is refused when Nursery 1 exists, and Basic stays distinct from Primary", () => {
   const nursery = api.classCreateDecision(classes, pupils, "NURSERY 1", "techiman");
   assert.equal(nursery.insert, false);
   assert.equal(nursery.classId, "n1-old");
+  assert.notEqual(api.classLevelKey("Basic 3 - 26/27"), api.classLevelKey("Primary 3 -26/27"));
+  assert.notEqual(api.classLevelKey("BASIC 4 -26/27"), api.classLevelKey("Primary 4- 26/27"));
+  assert.equal(api.classLevelKey("Kindergarten 1"), api.classLevelKey("KG 1"));
   const basic = api.classCreateDecision(classes, pupils, "BASIC 3", "kintampo");
-  assert.equal(basic.insert, false);
-  assert.equal(basic.classId, "p3");
+  assert.equal(basic.insert, true);
+  assert.equal(basic.classId, null);
   const fresh = api.classCreateDecision(classes, pupils, "Primary 5", "techiman");
   assert.equal(fresh.insert, true);
 });
@@ -98,9 +101,8 @@ test("a teacher pinned to an empty copy lands on the pupil-rich class after the 
   assert.ok(nurseryMove);
   assert.equal(nurseryMove.keepId, "n1-old");
   assert.equal(nurseryMove.pupilsMoved, 0);
-  const flaggedPair = plan.flagged.find(f => f.keepId === "p3y" || f.leaveId === "p3y");
-  assert.ok(flaggedPair, "Primary 3 -26/27 and Basic 3 - 26/27 must be flagged, not merged");
-  assert.equal(plan.merges.some(m => m.dropId === "p3y" || m.dropId === "b3y"), false);
+  assert.equal(plan.flagged.some(f => f.keepId === "p3y" || f.leaveId === "p3y" || f.keepId === "b3y" || f.leaveId === "b3y"), false);
+  assert.equal(plan.merges.some(m => m.dropId === "p3y" || m.dropId === "b3y" || m.keepId === "p3y" || m.keepId === "b3y"), false);
   const applied = api.applyClassMergePlan(classes, pupils, accounts, plan);
   assert.equal(applied.students.length, pupils.length);
   assert.equal(applied.accounts.find(a => a.id === "acct").class_id, "n1-old");

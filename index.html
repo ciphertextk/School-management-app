@@ -465,11 +465,12 @@ function freshTermRec(rec) {
 function normClassName(name) {
   return (name || "").trim().toLowerCase().replace(/[-_./]+/g, " ").replace(/\s+/g, " ").trim();
 }
-/* Primary 3 and BASIC 3 are one class. KG 1 and Kindergarten 1 are one class.
+/* KG 1 and Kindergarten 1 are one class. Basic and Primary are not:
+   "Basic 3 - 26/27" and "Primary 3 -26/27" are different classes.
    A stream (Nursery 1-A) and a year written into the name stay distinct. */
 function classLevelKey(name) {
   let n = normClassName(name);
-  n = n.replace(/\bkindergarten\b/g, "kg").replace(/\bprimary\b/g, "basic");
+  n = n.replace(/\bkindergarten\b/g, "kg");
   n = n.replace(/\bk g\b/g, "kg");
   return n;
 }
@@ -482,8 +483,8 @@ function cohortOverlap(students, aId, bId) {
   return { overlap, denom };
 }
 /* Both rows already have their own pupils and almost nobody is in both.
-   They share a name only because Primary and BASIC (or KG and Kindergarten)
-   are aliases, so they stay as two classes. */
+   They share a name only because KG and Kindergarten are aliases, so they
+   stay as two classes. Basic and Primary never share a key. */
 function distinctCohorts(a, b, students) {
   if (!students || !a || !b || !a.id || !b.id) return false;
   if (!namesAliasedOnly(a.class_name, b.class_name)) return false;
@@ -648,7 +649,8 @@ function pupilNameSet(students, classId) {
   return s;
 }
 /* Safe merges move pupils and accounts onto the pupil-rich, oldest row.
-   A Primary/BASIC pair that both have real enrolments and little overlap
+   Basic and Primary are different keys, so they are never merged or flagged.
+   A KG/Kindergarten pair that both have real enrolments and little overlap
    is flagged and left alone. No pupil row is removed. */
 function planClassMerge(classes, students, accounts) {
   const groups = [];
@@ -677,7 +679,7 @@ function planClassMerge(classes, students, accounts) {
           keepName: keep.class_name, keepId: keep.id, keepPupils: keepN,
           leaveName: drop.class_name, leaveId: drop.id, leavePupils: dropN,
           overlap,
-          reason: "These match only because Primary and BASIC (or KG and Kindergarten) are aliases, and both already have their own pupils. They are not merged."
+          reason: "These match only because KG and Kindergarten are aliases, and both already have their own pupils. They are not merged."
         });
         return;
       }

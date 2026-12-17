@@ -9,9 +9,9 @@
 // --apply writes a JSON backup in the current directory first, then points
 // pupils and accounts at the pupil-rich class, copies a teacher name across
 // when the kept class has none, and deletes only the empty duplicate class
-// row. Pupil rows are never deleted. Primary/BASIC pairs that both have
-// their own pupils are printed and skipped. The unique index is not created
-// while any duplicate key remains.
+// row. Pupil rows are never deleted. Basic and Primary are different classes
+// and are never merged. The unique index is not created while any duplicate
+// key remains.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
