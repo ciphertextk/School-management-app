@@ -746,7 +746,9 @@ function reportCardBody(student, rec, folder, ranks, numberOnRoll, school, class
   const kv = (k, v, cls) => `<tr${cls ? ` class="${cls}"` : ""}><td class="k">${k}</td><td>${esc(v)}</td></tr>`;
   const extras = (rec.extra_fields || []).map(f => kv(esc(f.label), f.value)).join("");
   const key = GRADE_BANDS.map(b => `<span><b>${b[1]}</b> ${b[2]}</span>`).join("");
-  return `<div class="card">
+  const nSub = subj.length || 1;
+  const fit = nSub >= 14 ? "fit-many" : nSub >= 10 ? "fit-mid" : "fit-few";
+  return `<div class="card ${fit}">
     <div class="auth">${esc(SCH.authority)}</div>
     <div class="head">${crest}${photo}
       <h1>${esc(SCH.name)}</h1>
@@ -760,12 +762,12 @@ function reportCardBody(student, rec, folder, ranks, numberOnRoll, school, class
       <tr><td class="lbl">NAME</td><td>${esc(student.name)}</td><td class="lbl">CLASS</td><td>${esc(folder.class_name)}</td></tr>
       <tr><td class="lbl">CLASS TEACHER</td><td>${esc(tNames)}</td><td class="lbl">NUMBER ON ROLL</td><td>${numberOnRoll || ""}</td></tr>
     </table>
-    <table class="marks"><thead><tr>
+    <div class="marks-wrap"><table class="marks"><thead><tr>
       <th style="text-align:left">SUBJECT</th><th>CLASS</th><th>EXAM</th><th>TOTAL</th><th>GRADE</th><th>POSITION</th><th style="text-align:left">REMARKS</th>
     </tr></thead><tbody>
       ${rows || '<tr><td colspan="7">No subjects recorded</td></tr>'}
       <tr class="total"><td class="sname">TOTAL</td><td></td><td></td><td>${totalOf(rec)}</td><td></td><td></td><td></td></tr>
-    </tbody></table>
+    </tbody></table></div>
     <table class="meta">
       ${kv("Total attendance", attendance, "hl-att")}
       ${kv("Position in class", classRank ? ordinal(classRank) : (meta.position_in_class || ""))}
@@ -843,37 +845,54 @@ function reportShellHTML(title, cards, printLabel) {
     .ic-line strong{color:#8a5a00}
     .sign{margin-top:40px;display:flex;justify-content:space-between;gap:48px}
     .sign div{border-top:1px solid #1f4ea3;padding-top:5px;flex:1;text-align:center;font-size:11px;font-weight:bold;color:#14345c}
-    /* A4 and Letter both use this margin. Letter is the shorter page, so the
-       print rules below are sized to fit that sheet with the signatures on it. */
-    @page{size:auto;margin:6mm 7mm}
+    .marks-wrap{display:block}
+    /* 11mm leaves a normal print margin on A4 and on the shorter Letter sheet.
+       The card is a column the height of that area. The subject table grows
+       so a short list still reaches the signatures, and a long list shares
+       the same space in shorter rows. */
+    @page{size:auto;margin:11mm}
     @media print{
-      html,body{margin:0;padding:0;background:#fff}
+      html,body{margin:0;padding:0;background:#fff;height:100%}
       .bar{display:none}
-      .card{max-width:none;margin:0;border-width:1.5px;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}
+      .card{max-width:none;width:auto;height:100vh;margin:0;display:flex;flex-direction:column;box-sizing:border-box;overflow:hidden;break-inside:avoid;page-break-inside:avoid;break-after:page;page-break-after:always}
       .card + .card{margin-top:0}
       .card:last-child{break-after:auto;page-break-after:auto}
-      .auth{padding:2px 6px;font-size:11pt;letter-spacing:.2px}
-      .head{min-height:0;padding:4px 64px 2px}
-      .head h1{font-size:13pt}
-      .head .l1{font-size:9pt;margin-top:1px}
-      .head .l2{font-size:9pt}
-      .head .exam{margin-top:2px;font-size:9.5pt}
-      .head .termline{font-size:9pt;margin-top:0}
-      .crest{width:48px;height:48px;left:6px;top:4px}
-      .photo{width:46px;height:56px;right:6px;top:4px}
-      .title{padding:2px 6px;font-size:10pt;letter-spacing:.3px}
-      .info td{padding:1px 5px;font-size:9.5pt}
-      .marks th{padding:2px 3px;font-size:9pt}
-      .marks td{padding:1px 3px;font-size:9.5pt}
-      .marks tr.total td{font-size:10pt;border-top-width:1.5px}
-      .meta td{padding:1px 5px;font-size:9.5pt}
-      .key{padding:2px 8px;font-size:9pt;gap:1px 8px}
-      .foot{padding:4px 8px 6px;font-size:9.5pt}
-      .info-cols{gap:14px;margin-bottom:0}
-      .ic-title{font-size:9.5pt;padding-bottom:1px;margin-bottom:1px}
-      .ic-line{margin:0;line-height:1.25}
-      .sign{margin-top:12px;gap:20px;break-inside:avoid;page-break-inside:avoid}
-      .sign div{font-size:9pt;padding-top:2px}
+      .auth{padding:6px 8px;font-size:13pt;flex:0 0 auto}
+      .head{min-height:0;padding:8px 78px 6px;flex:0 0 auto}
+      .head h1{font-size:16pt}
+      .head .l1,.head .l2{font-size:10.5pt;margin-top:1px}
+      .head .exam{margin-top:4px;font-size:11pt}
+      .head .termline{font-size:10.5pt;margin-top:1px}
+      .crest{width:58px;height:58px;left:8px;top:6px}
+      .photo{width:54px;height:66px;right:8px;top:6px}
+      .title{padding:5px 8px;font-size:12pt;flex:0 0 auto}
+      .info{flex:0 0 auto}
+      .info td{padding:4px 7px;font-size:11pt}
+      .marks-wrap{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+      .marks{height:100%;flex:1 1 auto}
+      .marks tbody{height:100%}
+      .marks th{padding:4px 4px;font-size:10pt}
+      .marks td{padding:3px 4px;font-size:11pt}
+      .marks tr.total td{font-size:11.5pt}
+      .fit-many .marks th{padding:2px 3px;font-size:9.5pt}
+      .fit-many .marks td{padding:1px 3px;font-size:10pt}
+      .fit-many .meta td{padding:2px 6px;font-size:10pt}
+      .fit-many .head{padding:5px 70px 3px}
+      .fit-many .head h1{font-size:14pt}
+      .fit-many .auth{padding:4px 8px;font-size:12pt}
+      .fit-many .title{padding:3px 8px;font-size:11pt}
+      .fit-many .info td{padding:2px 6px;font-size:10pt}
+      .fit-many .foot{padding:6px 10px 8px}
+      .fit-many .sign{margin-top:10px}
+      .meta{flex:0 0 auto}
+      .meta td{padding:4px 7px;font-size:11pt}
+      .key{padding:5px 10px;font-size:10pt;gap:2px 12px;flex:0 0 auto}
+      .foot{padding:10px 14px 12px;font-size:11pt;flex:0 0 auto}
+      .info-cols{gap:24px;margin-bottom:0}
+      .ic-title{font-size:11pt;margin-bottom:3px;padding-bottom:2px}
+      .ic-line{margin:1px 0;line-height:1.35}
+      .sign{margin-top:18px;gap:28px;break-inside:avoid;page-break-inside:avoid}
+      .sign div{font-size:10.5pt;padding-top:4px}
     }
   </style></head><body>
   <div class="bar">
